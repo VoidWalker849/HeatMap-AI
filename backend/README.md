@@ -2,7 +2,7 @@
 
 FastAPI backend for **HeatMap-AI**, an urban heat intelligence and climate action platform for Bhubaneswar and Cuttack, Odisha, India.
 
-## Current Status — Milestone 1
+## Current Status — Milestone 2 (Core Database & Migrations)
 
 Implemented:
 - FastAPI application factory (`app/main.py`)
@@ -11,12 +11,15 @@ Implemented:
 - Standardized JSON error handling (`app/core/exceptions.py`)
 - CORS middleware for React/Vite integration
 - Database-independent health check (`GET /api/health`)
-- Initial Pytest test suite (`tests/test_health.py`)
+- SQLAlchemy 2.x + GeoAlchemy2 PostGIS base and lazy session manager (`app/database/`)
+- Six core ORM models (`app/models/`): `cities`, `data_sources`, `model_versions`, `weather_records`, `satellite_records`, `heat_predictions`
+- Alembic configuration and initial PostGIS migration (`alembic/versions/0001_enable_postgis_and_core_tables.py`)
+- Schema metadata tests and rollback-safe PostgreSQL constraint tests (`tests/test_database_schema.py`)
 
 Not yet implemented (planned for later milestones):
-- PostgreSQL/PostGIS database connection, models, and Alembic migrations
 - Domain APIs (cities, weather, heat, analytics, assistant, climate, community, alerts, rankings)
 - Data ingestion pipelines and machine learning models
+- Action, community, auth, and alert tables (`green_zones`, `users`, `cooling_centres`, `citizen_reports`, `heat_alerts`, `notification_preferences`, `notification_history`)
 - Authentication/RBAC and rate limiting
 
 ## Local Setup (Windows PowerShell)
@@ -31,9 +34,86 @@ python -m venv backend\.venv
 backend\.venv\Scripts\python.exe -m pip install --upgrade pip
 backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 
-# 3. Optional: create a local .env file from the template
+# 3. Create a local .env file from the template and set your PostgreSQL password privately
 Copy-Item backend\.env.example backend\.env
+notepad backend\.env
 ```
+
+In `backend/.env`, set (do not commit `.env`, and URL-encode special characters like `@` as `%40`):
+
+```env
+DATABASE_URL=postgresql+psycopg://postgres:YOUR_LOCAL_PASSWORD@localhost:5432/heatmap_ai
+TEST_DATABASE_URL=postgresql+psycopg://postgres:YOUR_LOCAL_PASSWORD@localhost:5432/heatmap_ai_test
+```
+
+## PostgreSQL / PostGIS Verification & Migrations
+
+```powershell
+$psql = "C:\Program Files\PostgreSQL\19\bin\psql.exe"
+
+# 1. Check PostgreSQL version and whether heatmap_ai / heatmap_ai_test already exist
+& $psql -U postgres -d postgres -c "SELECT version();"
+& $psql -U postgres -d postgres -c "SELECT datname FROM pg_database WHERE datname IN ('heatmap_ai', 'heatmap_ai_test');"
+
+# 2. Create ONLY missing databases (never overwrite existing ones)
+# & $psql -U postgres -d postgres -c "CREATE DATABASE heatmap_ai;"
+# & $psql -U postgres -d postgres -c "CREATE DATABASE heatmap_ai_test;"
+
+# 3. Confirm PostGIS extension is installed on the server BEFORE migrating
+& $psql -U postgres -d heatmap_ai -c "SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name = 'postgis';"
+```
+
+### Safe Round-Trip Migration Test (`heatmap_ai_test` ONLY)
+
+Never run `alembic downgrade` against `heatmap_ai`. Always verify `current_database() == 'heatmap_ai_test'`, check `$LASTEXITCODE`, and clean up `$env:DATABASE_URL` in `finally`:
+
+```powershell
+Set-Location backend
+try {
+    $env:DATABASE_URL = (Select-String -Path .env -Pattern '^TEST_DATABASE_URL=').Line.Split('=', 2)[1]
+    if (-not $env:DATABASE_URL) { throw "TEST_DATABASE_URL is missing in backend\.env." }
+
+    function Assert-TestDb {
+        $db = .\.venv\Scripts\python.exe -c "import os; from sqlalchemy import create_engine, text; e = create_engine(os.environ['DATABASE_URL']); print(e.connect().execute(text('SELECT current_database()')).scalar_one())"
+        if ($LASTEXITCODE -ne 0 -or $db.Trim() -ne 'heatmap_ai_test') {
+            throw "SAFETY ABORT: Expected 'heatmap_ai_test', got '$db'."
+        }
+    }
+
+    Assert-TestDb
+    .\.venv\Scripts\python.exe -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw "alembic upgrade head (test) failed." }
+
+    Assert-TestDb
+    .\.venv\Scripts\python.exe -m alembic downgrade base
+    if ($LASTEXITCODE -ne 0) { throw "alembic downgrade base (test) failed." }
+
+    Assert-TestDb
+    .\.venv\Scripts\python.exe -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw "alembic upgrade head (test round-trip) failed." }
+} finally {
+    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+}
+```
+
+### Forward-Only Migration on `heatmap_ai`
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m alembic upgrade head
+if ($LASTEXITCODE -ne 0) { throw "alembic upgrade head (heatmap_ai) failed." }
+.\.venv\Scripts\python.exe -m alembic current
+```
+
+## Snapshot Provenance Convention (`heat_predictions.input_lineage`)
+
+When a prediction uses a reproducible dataset snapshot instead of inline `weather_record_ids` / `satellite_record_ids`, `input_lineage` must contain all three non-empty strings:
+
+- `snapshot_id`: stable unique identifier for the immutable snapshot (for example `snap-bhubaneswar-20260410-v1`).
+- `snapshot_uri`: retrievable immutable storage location (for example a versioned local path or object-storage URI such as `s3://bucket/snapshots/<snapshot_id>.parquet`).
+- `snapshot_sha256`: lowercase hex SHA-256 digest of the exact snapshot file bytes.
+
+To retrieve and verify a snapshot later: fetch the artifact at `snapshot_uri`, compute its SHA-256 hash (`Get-FileHash <path> -Algorithm SHA256` on PowerShell), and confirm it exactly matches `snapshot_sha256` before trusting or re-running inference.
 
 ## Running the Server
 

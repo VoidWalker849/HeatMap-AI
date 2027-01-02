@@ -44,6 +44,16 @@ class Settings(BaseSettings):
         description="Comma-separated list of allowed frontend origins.",
     )
 
+    # Optional so Milestone 1 /api/health and unit tests remain DB-independent.
+    database_url: str | None = Field(
+        default=None,
+        description="PostgreSQL/PostGIS SQLAlchemy connection URL for the primary database.",
+    )
+    test_database_url: str | None = Field(
+        default=None,
+        description="Disposable PostgreSQL/PostGIS connection URL for migration/schema tests.",
+    )
+
     @property
     def cors_origins_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a clean list of strings."""
