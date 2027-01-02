@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorDetail, ErrorResponse
@@ -84,6 +85,19 @@ def register_exception_handlers(app: FastAPI) -> None:
             message="Request validation failed.",
             path=request.url.path,
             details=sanitized_errors,
+        )
+
+    @app.exception_handler(OperationalError)
+    async def database_unavailable_handler(
+        request: Request,
+        _exc: OperationalError,
+    ) -> JSONResponse:
+        logger.error("Database unavailable on %s %s", request.method, request.url.path)
+        return _build_error_response(
+            status_code=503,
+            code="SERVICE_UNAVAILABLE",
+            message="The database service is temporarily unavailable.",
+            path=request.url.path,
         )
 
     @app.exception_handler(Exception)

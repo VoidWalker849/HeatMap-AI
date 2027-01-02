@@ -2,25 +2,67 @@
 
 FastAPI backend for **HeatMap-AI**, an urban heat intelligence and climate action platform for Bhubaneswar and Cuttack, Odisha, India.
 
-## Current Status — Milestone 2 (Core Database & Migrations)
+## Current Status — Milestone 3 (City, Weather & Environmental APIs)
 
 Implemented:
 - FastAPI application factory (`app/main.py`)
 - Environment-based configuration (`app/core/config.py`)
 - Structured logging (`app/core/logging.py`)
-- Standardized JSON error handling (`app/core/exceptions.py`)
+- Standardized JSON error handling (`app/core/exceptions.py`, including clean `503` for DB outages)
 - CORS middleware for React/Vite integration
-- Database-independent health check (`GET /api/health`)
+- Database-independent health check (`GET /api/health`) and DB/PostGIS readiness check (`GET /api/health/db`)
 - SQLAlchemy 2.x + GeoAlchemy2 PostGIS base and lazy session manager (`app/database/`)
 - Six core ORM models (`app/models/`): `cities`, `data_sources`, `model_versions`, `weather_records`, `satellite_records`, `heat_predictions`
 - Alembic configuration and initial PostGIS migration (`alembic/versions/0001_enable_postgis_and_core_tables.py`)
-- Schema metadata tests and rollback-safe PostgreSQL constraint tests (`tests/test_database_schema.py`)
+- Idempotent reference metadata seed script (`app/database/seed.py`) — Bhubaneswar/Cuttack centroids (`boundary = NULL`) and honest `data_sources` registry rows only (zero fake measurements)
+- REST APIs (`app/api/` + `app/services/` + `app/schemas/`):
+  - `GET /api/cities`, `GET /api/cities/{city_id}`, `GET /api/cities/by-code/{code}`
+  - `GET /api/data-sources`, `GET /api/data-sources/{source_id}`
+  - `GET /api/weather/current`, `GET /api/weather/history`, `GET /api/weather/forecast`
+  - `GET /api/environment/indicators`, `GET /api/environment/latest`
+- Strict separation of air temperature, heat index, and satellite LST (Sentinel-2 LST queries return HTTP `422`)
+- Synthetic data excluded by default and blocked (`403`) outside `ENVIRONMENT=development`
+- Automated Milestone 1, 2, and 3 test suites (`tests/`)
 
 Not yet implemented (planned for later milestones):
-- Domain APIs (cities, weather, heat, analytics, assistant, climate, community, alerts, rankings)
-- Data ingestion pipelines and machine learning models
-- Action, community, auth, and alert tables (`green_zones`, `users`, `cooling_centres`, `citizen_reports`, `heat_alerts`, `notification_preferences`, `notification_history`)
-- Authentication/RBAC and rate limiting
+- External data ingestion pipelines (NASA POWER, Landsat/MODIS/Sentinel-2, OSM, IMD if accessible) — **Milestone 4**
+- Evaluation of **Open-Meteo** (access terms, attribution, and suitability) for 7-day external weather forecasts — **Milestone 4**
+- Heat intelligence overview/map/history/risk endpoints — **Milestone 4**
+- Machine learning pipeline & `/api/analytics/*` — **Milestone 5**
+- Action, community, auth, and alert tables/APIs — **Milestones 6–8**
+
+## Reference Metadata Seeding
+
+`app/database/seed.py` seeds **only** `cities` (`bhubaneswar`, `cuttack`) and `data_sources` registry rows (no synthetic weather or satellite records). City `boundary` polygons remain `NULL` until verified GeoJSON boundaries are loaded.
+
+Seeded centroid coordinates are approximate public city-center reference points (~±0.5–2 km), not survey-grade municipal polygon centroids:
+- Bhubaneswar: `(lon=85.8245, lat=20.2961)`
+- Cuttack: `(lon=85.8830, lat=20.4625)`
+
+Always test against `heatmap_ai_test` before seeding `heatmap_ai`:
+
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m app.database.seed --target test
+.\.venv\Scripts\python.exe -m app.database.seed --target primary
+```
+
+## Milestone 3 API Quick Reference
+
+All endpoints live under `/api` (inspect full schemas at `http://127.0.0.1:8000/docs`).
+
+- `GET /api/health` — DB-independent liveness check
+- `GET /api/health/db` — PostgreSQL + PostGIS readiness check (`200` or `503`, never exposes credentials)
+- `GET /api/cities?include_boundary=true` — List cities with RFC 7946 GeoJSON `centroid` and nullable `boundary`
+- `GET /api/cities/{city_id}` — Fetch city by UUID
+- `GET /api/cities/by-code/{code}` — Fetch city by code (`bhubaneswar`, `cuttack`)
+- `GET /api/data-sources?source_category=&access_status=&limit=50&offset=0` — Paginated provider provenance registry
+- `GET /api/data-sources/{source_id}` — Fetch one provider record by UUID
+- `GET /api/weather/current?city_code=bhubaneswar` — Latest **stored observed** atmospheric reading per city (not live sensor streams; no satellite LST)
+- `GET /api/weather/history?city_code=cuttack&start_at=&end_at=&record_type=&limit=50&offset=0` — Paginated atmospheric time series
+- `GET /api/weather/forecast?city_code=bhubaneswar&horizon_days=7&latest_issue_only=true` — Next 1–7 days of stored `external_forecast` rows (distinct from ML `heat_predictions`)
+- `GET /api/environment/indicators?city_code=&product_type=&sensor_name=&limit=50&offset=0` — Paginated satellite LST/NDVI summaries (`Sentinel-2` + `lst`/`combined_lst_ndvi` returns HTTP `422`)
+- `GET /api/environment/latest?city_code=` — Separate latest `weather`, `lst`, and `ndvi` blocks per city
 
 ## Local Setup (Windows PowerShell)
 

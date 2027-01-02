@@ -7,7 +7,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.cities import router as cities_router
+from app.api.data_sources import router as data_sources_router
+from app.api.environment import router as environment_router
 from app.api.health import router as health_router
+from app.api.weather import router as weather_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
@@ -53,8 +57,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
 
-    # Keep route registration modular; domain routers will be mounted here in later milestones.
+    # Ensure endpoints using Depends(get_settings) see custom Settings passed to create_app().
+    if settings is not None:
+        app.dependency_overrides[get_settings] = lambda: app_settings
+
+    # Keep route registration modular; domain routers are mounted under /api.
     app.include_router(health_router, prefix=app_settings.api_prefix)
+    app.include_router(cities_router, prefix=app_settings.api_prefix)
+    app.include_router(data_sources_router, prefix=app_settings.api_prefix)
+    app.include_router(weather_router, prefix=app_settings.api_prefix)
+    app.include_router(environment_router, prefix=app_settings.api_prefix)
 
     return app
 

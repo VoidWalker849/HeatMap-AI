@@ -1,9 +1,11 @@
 """Shared Pydantic schemas used across API endpoints."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, Field
+
+T = TypeVar("T")
 
 
 class HealthResponse(BaseModel):
@@ -14,6 +16,31 @@ class HealthResponse(BaseModel):
     version: str = Field(examples=["0.1.0"])
     environment: str = Field(examples=["development"])
     timestamp: datetime = Field(description="Current UTC timestamp in ISO 8601 format.")
+
+
+class DatabaseHealthResponse(BaseModel):
+    """Response schema for database/PostGIS readiness checks (no secrets exposed)."""
+
+    status: str = Field(examples=["ok"])
+    database_configured: bool = Field(examples=[True])
+    connected: bool = Field(examples=[True])
+    postgis_enabled: bool = Field(examples=[True])
+    message: str = Field(examples=["Database and PostGIS are ready."])
+    timestamp: datetime = Field(description="Current UTC timestamp in ISO 8601 format.")
+
+
+class PaginatedResponse(BaseModel, Generic[T]):
+    """Consistent paginated list response envelope for React/Axios integration."""
+
+    items: list[T]
+    total: int = Field(ge=0, description="Total matching records before limit/offset.")
+    limit: int = Field(ge=1, description="Maximum items requested per page.")
+    offset: int = Field(ge=0, description="Number of matching records skipped.")
+    has_more: bool = Field(description="True when additional records exist past this page.")
+    meta: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Endpoint-specific provenance, units, or interpretation metadata.",
+    )
 
 
 class ErrorDetail(BaseModel):
